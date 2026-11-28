@@ -92,14 +92,19 @@ public:
     wordMass_ = std::move(wordMass);
     totalTokens_ = totalTokens;
     tsvLoaded_ = true;
+    collocMemo_.clear();
   }
+
+  // 整句搭配证据（collocScore）的进程级记忆：同一句文字每敲一键都重算一
+  // 遍是纯重复（表与阈值不变时结果只取决于文字）。表重载/测试注入时清空。
+  std::pair<int, double> cachedCollocScore(const std::string& text) const;
 
 private:
   RerankData() = default;
   void loadLocked(const std::string& sharedDataDir,
                   const std::string& appDataRoot);
 
-  std::mutex mutex_;
+  mutable std::mutex mutex_;
   bool tsvLoaded_ = false;
   uint64_t configMtime_ = 0;
   RerankConfig cfg_;
@@ -109,6 +114,7 @@ private:
       pairCounts_;
   std::unordered_map<std::string, int> wordMass_;
   long long totalTokens_ = 0;
+  mutable std::unordered_map<std::string, std::pair<int, double>> collocMemo_;
 };
 
 // 短窗连贯：最近 8 秒上屏句子的尾词接续提升（applyContextualLift 的状态侧）。

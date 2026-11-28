@@ -304,6 +304,7 @@ void RerankData::loadLocked(const string& sharedDataDir,
     }
   }
   cfg_ = move(cfg);
+  collocMemo_.clear();
 
   if (tsvLoaded_) return; // TSV 一次加载即可（与 Go sharedBigramTable 一致）
   tsvLoaded_ = true;
@@ -639,14 +640,11 @@ bool applyCollocationRerank(const string& composition,
   // 2026-11-26 6→5：主谓+宾 5 字句（我没有意见）被 gram 前缀命中误压，
   // 仍受 PMI≥2+等长+对数严格占优全闸约束）。
   if (utf8RuneCount(candidates[0].first) < 5) return false;
-  const auto& pairs = data.pairCounts();
+  if (data.pairCounts().empty() || data.totalBigramTokens() <= 0)
+    return false;
   const auto& wordMass = data.wordMass();
-  const long long total = data.totalBigramTokens();
-  if (pairs.empty() || total <= 0) return false;
 
-  const int firstCnt =
-      collocScore(pairs, wordMass, total, cfg.collocPmi,
-                  stripMarks(candidates[0].first)).first;
+  const int firstCnt = data.cachedCollocScore(stripMarks(candidates[0].first)).first;
   const size_t firstRunes = utf8RuneCount(candidates[0].first);
   int wordMassAbove = 0;
   int bestIdx = -1, bestCnt = 0;
@@ -658,8 +656,7 @@ bool applyCollocationRerank(const string& composition,
     if (wm != wordMass.end() && wm->second > wordMassAbove) {
       wordMassAbove = wm->second;
     }
-    const auto sc = collocScore(pairs, wordMass, total, cfg.collocPmi,
-                                stripMarks(candidates[i].first));
+    const auto sc = data.cachedCollocScore(stripMarks(candidates[i].first));
     const int cnt = sc.first;
     const double minPmi = sc.second;
     if (cnt <= firstCnt) continue;  // 强搭配对数必须严格占优
@@ -701,6 +698,23 @@ vector<int> buildDisplayPerm(const vector<Cand>& engineOrder,
   }
   if (sameOrder) return vector<int>();
   return perm;
+}
+
+pair<int, double> collocScore(
+    const unordered_map<string, unordered_map<string, int>>& pairs,
+    const unordered_map<string, int>& wordMass, long long totalTokens,
+    double pmiMin, const string& text);
+
+pair<int, double> RerankData::cachedCollocScore(const string& text) const {
+  lock_guard<mutex> lock(mutex_);
+  auto it = collocMemo_.find(text);
+  if (it != collocMemo_.end()) return it->second;
+  const auto score = collocScore(pairCounts_, wordMass_, totalTokens_,
+                                 cfg_.collocPmi, text);
+  // 只防无限增长：清空后按需重算，结果不变。
+  if (collocMemo_.size() >= 20000) collocMemo_.clear();
+  collocMemo_.emplace(text, score);
+  return score;
 }
 
 // ======================================================== TypoMemoryStore ==
