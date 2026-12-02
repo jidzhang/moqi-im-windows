@@ -20,12 +20,12 @@ BEGIN
         BLOCK "040904b0"
         BEGIN
             VALUE "CompanyName", "Moqi"
-            VALUE "FileDescription", "Moqi Panel"
+            VALUE "FileDescription", "MoqiPanel"
             VALUE "FileVersion", "@MOQI_VERSION_MAJOR@.@MOQI_VERSION_MINOR@.@MOQI_VERSION_PATCH@"
             VALUE "InternalName", "MoqiPanel.exe"
             VALUE "LegalCopyright", "Copyright (C) 2013-2026 Moqi developers"
             VALUE "OriginalFilename", "MoqiPanel.exe"
-            VALUE "ProductName", "Moqi Panel"
+            VALUE "ProductName", "MoqiPanel"
             VALUE "ProductVersion", "@MOQI_VERSION_MAJOR@.@MOQI_VERSION_MINOR@.@MOQI_VERSION_PATCH@"
         END
     END
