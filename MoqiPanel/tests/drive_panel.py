@@ -232,6 +232,10 @@ def main():
         config = {"base_url": os.environ.get("DEEPSEEK_BASE_URL", ""),
                   "api_key": os.environ["DEEPSEEK_API_KEY"],
                   "model": os.environ.get("DEEPSEEK_MODEL", "")}
+        # Optional: the panel follows the SYSTEM proxy by default, which may be
+        # disabled on this machine; DEEPSEEK_PROXY pins one for the test.
+        if os.environ.get("DEEPSEEK_PROXY"):
+            config["proxy"] = os.environ["DEEPSEEK_PROXY"]
         with open(os.path.join(folder, "translate.json"), "w", encoding="utf-8") as fh:
             json.dump(config, fh, indent=2)
         print("translate.json written from DEEPSEEK_* environment (values not shown)")

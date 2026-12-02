@@ -161,6 +161,13 @@ def main():
     local_root = os.path.join(os.environ.get("LOCALAPPDATA", ""), "MoqiIM")
     roaming_root = os.path.join(os.environ.get("APPDATA", ""), "Moqi")
     sys_before = {"local": snapshot(local_root), "roaming": snapshot(roaming_root)}
+    # 共享 daemon 日志的当前字节数：后面只检查这之后新增的部分。
+    shared_log_offset = 0
+    try:
+        shared_log_offset = os.path.getsize(
+            os.path.join(local_root, "Log", "moqi-daemon.log"))
+    except OSError:
+        pass
 
     pipe_name = "\\\\.\\pipe\\%s\\MoqiIM\\PanelCheck.%d" % (getpass.getuser(), os.getpid())
     env = dict(os.environ)
@@ -233,17 +240,26 @@ def main():
     print("== system locations untouched ==")
     sys_after = {"local": snapshot(local_root), "roaming": snapshot(roaming_root)}
     shared_log = os.path.join(local_root, "Log", "moqi-daemon.log")
+    # 只检查本轮追加的字节：共享日志里有几百条历史 "pid=" 记录（被测产品
+    # daemon 的），新进程 PID 一旦复用就会误判成"这个 daemon 写了共享日志"
+    #（2026-12-02 实案：同一轮先 FAIL 后 PASS）。基线偏移在启动被测 daemon
+    # 之前抓，所以新字节必然出自本轮。
     pid_in_log = False
     try:
         with open(shared_log, "rb") as fh:
+            fh.seek(shared_log_offset)
             pid_in_log = ("pid=%d" % proc.pid).encode() in fh.read()
     except OSError:
         pass
     expect(not pid_in_log, "this daemon never wrote the shared %LOCALAPPDATA% log")
     expect(not snapshot_diff(sys_before["roaming"], sys_after["roaming"]),
            "%%APPDATA%%\\Moqi unchanged (%s)" % snapshot_diff(sys_before["roaming"], sys_after["roaming"]))
-    expect(not snapshot_diff(sys_before["local"], sys_after["local"]),
-           "%%LOCALAPPDATA%%\\MoqiIM unchanged (%s)" % snapshot_diff(sys_before["local"], sys_after["local"]))
+    # 共享日志的 mtime/大小可能被"已安装的产品 daemon"改动，那不是本面板的
+    # 写入（内容判据在上面）。这里只追究除它以外的变化。
+    local_changed = [name for name in snapshot_diff(sys_before["local"], sys_after["local"])
+                     if not name.lower().endswith(os.path.join("log", "moqi-daemon.log"))]
+    expect(not local_changed,
+           "%%LOCALAPPDATA%%\\MoqiIM unchanged (%s)" % local_changed)
 
     print("portable_daemon_check: %s (%d failure(s))" % ("PASS" if not failures else "FAIL", len(failures)))
     return 0 if not failures else 1

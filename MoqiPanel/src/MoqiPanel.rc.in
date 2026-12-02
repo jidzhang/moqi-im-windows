@@ -17,20 +17,20 @@ VS_VERSION_INFO VERSIONINFO
 BEGIN
     BLOCK "StringFileInfo"
     BEGIN
-        BLOCK "080404b0"
+        BLOCK "040904b0"
         BEGIN
             VALUE "CompanyName", "Moqi"
-            VALUE "FileDescription", "墨奇输入板"
+            VALUE "FileDescription", "Moqi Panel"
             VALUE "FileVersion", "@MOQI_VERSION_MAJOR@.@MOQI_VERSION_MINOR@.@MOQI_VERSION_PATCH@"
             VALUE "InternalName", "MoqiPanel.exe"
             VALUE "LegalCopyright", "Copyright (C) 2013-2026 Moqi developers"
             VALUE "OriginalFilename", "MoqiPanel.exe"
-            VALUE "ProductName", "墨奇输入板"
+            VALUE "ProductName", "Moqi Panel"
             VALUE "ProductVersion", "@MOQI_VERSION_MAJOR@.@MOQI_VERSION_MINOR@.@MOQI_VERSION_PATCH@"
         END
     END
     BLOCK "VarFileInfo"
     BEGIN
-        VALUE "Translation", 0x804, 1200
+        VALUE "Translation", 0x409, 1200
     END
 END

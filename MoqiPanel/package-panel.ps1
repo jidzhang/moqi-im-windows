@@ -50,12 +50,15 @@ $StageDir = [System.IO.Path]::GetFullPath($StageDir)
 $OutDir = [System.IO.Path]::GetFullPath($OutDir)
 
 $daemonDir = Join-Path $RepoRoot "moqi-daemon"
-$daemonBuild = Join-Path $daemonDir "build-x86"
+# Dedicated tree: the panel wants an English version resource on the
+# bundled engine (Task Manager shows FileDescription). build-x86 stays
+# the product tree with the Chinese resource.
+$daemonBuild = Join-Path $daemonDir "build-x86-panel"
 $panelBuild = Join-Path $PSScriptRoot "build-x86"
 
 if (-not $SkipBuild) {
   Write-Host "== Step 1/2: Build MoqiDaemon (x86, --portable capable) =="
-  & cmake -S $daemonDir -B $daemonBuild -G "Visual Studio 17 2022" -A Win32
+  & cmake -S $daemonDir -B $daemonBuild -G "Visual Studio 17 2022" -A Win32 -DMOQI_PANEL_VARIANT=ON
   if ($LASTEXITCODE -ne 0) { throw "MoqiDaemon configure failed" }
   & cmake --build $daemonBuild --config Release --target MoqiDaemon
   if ($LASTEXITCODE -ne 0) { throw "MoqiDaemon build failed" }

@@ -261,10 +261,29 @@ void PanelWindow::createControls() {
 
 // ---- 布局 -----------------------------------------------------------------
 
+namespace {
+// 布局的竖直尺寸常量：layout() 与 minimumHeight() 必须用同一组数，否则最小
+// 高度算得比布局实际需要的少，窗口拉到最小时底部状态栏被挤出客户区
+//（2026-11-29 用户实报"拉伸窗口会把状态栏遮住"：旧公式按输入区 64 算最小
+// 高度，layout() 却把输入区地板设成 96，差 32px 正好吃掉状态栏）。
+constexpr int kStripHeight = 64;
+constexpr int kStripGap = 8;
+constexpr int kActionHeight = 30;
+constexpr int kActionsGap = 10;
+constexpr int kLabelHeight = 20;
+constexpr int kResultEditHeight = 54;
+constexpr int kResultGap = 6;
+constexpr int kStatusHeight = 20;
+constexpr int kBottomMargin = 8;
+// 输入区最小高度（约三行）——面板是短句输入板，不是长文编辑器。
+constexpr int kMinEditHeight = 64;
+} // namespace
+
 int PanelWindow::minimumHeight() const {
-  // 输入区最小 64px（约三行）——面板是短句输入板，不是长文编辑器
-  //（2026-11-27 用户："不是让人在这里长篇大论的"）。
-  return scaled(64 + 8 + 64 + 8 + 30 + 10 + 2 * (20 + 54 + 6) + 6 + 20 + 8);
+  return scaled(kStripHeight + kStripGap + kMinEditHeight + kStripGap +
+                kActionHeight + kActionsGap +
+                2 * (kLabelHeight + kResultEditHeight + kResultGap) +
+                kStatusHeight + kBottomMargin);
 }
 
 // 客户区尺寸 → 窗口外框尺寸（含标题栏 + 边框）。此前把客户区需求直接当
@@ -293,24 +312,33 @@ void PanelWindow::layout() {
   };
 
   // 组字/候选带（固定高度，空闲时只留模式按钮：布局不随打字跳动）。
-  const int stripHeight = scaled(64);
+  const int stripHeight = scaled(kStripHeight);
   stripRect_ = {0, 0, width, stripHeight};
   place(modeButton_, margin, (stripHeight - scaled(26)) / 2, scaled(38), scaled(26));
-  int y = stripHeight + scaled(8);
+  int y = stripHeight + scaled(kStripGap);
 
-  // 输入区吃掉剩余高度。
-  const int actionHeight = scaled(30);
-  const int labelHeight = scaled(20);
-  const int resultEditHeight = scaled(54);
-  const int gap = scaled(6);
-  const int statusHeight = scaled(20);
-  const int belowEdit = scaled(8) + actionHeight + scaled(10) +
+  // 输入区吃掉剩余高度；地板与 minimumHeight() 用同一个 kMinEditHeight，
+  // 否则最小窗口下布局会超出客户区（状态栏被裁）。
+  const int actionHeight = scaled(kActionHeight);
+  const int labelHeight = scaled(kLabelHeight);
+  const int resultEditHeight = scaled(kResultEditHeight);
+  const int gap = scaled(kResultGap);
+  const int statusHeight = scaled(kStatusHeight);
+  const int belowEdit = scaled(kStripGap) + actionHeight + scaled(kActionsGap) +
                         2 * (labelHeight + resultEditHeight + gap) + gap + statusHeight +
-                        scaled(8);
+                        scaled(kBottomMargin);
   int editHeight =
-      (std::max)(static_cast<int>(client.bottom) - y - belowEdit, scaled(96));
+      (std::max)(static_cast<int>(client.bottom) - y - belowEdit, scaled(kMinEditHeight));
+  // 窗口比最小高度还矮时（拖动过程中 WM_SIZE 先于 WM_GETMINMAXINFO 生效），
+  // 输入区让位：先保证状态行在客户区内，否则状态栏直接被裁掉。此时输入区
+  // 允许缩到地板以下，宁可少显示行也不要丢状态栏。
+  const int neededBelow = belowEdit;
+  if (y + editHeight + neededBelow > client.bottom) {
+    const int squeezed = static_cast<int>(client.bottom) - y - neededBelow;
+    editHeight = (std::max)(squeezed, scaled(24));
+  }
   place(edit_, margin, y, width - margin * 2, editHeight);
-  y += editHeight + scaled(8);
+  y += editHeight + scaled(kStripGap);
 
   // 动作行。
   int x = margin;
@@ -323,7 +351,7 @@ void PanelWindow::layout() {
   place(settingsButton_, width - margin - settingsWidth, y, settingsWidth, actionHeight);
   place(topmostCheck_, width - margin - settingsWidth - gap - topmostWidth, y, topmostWidth,
         actionHeight);
-  y += actionHeight + scaled(10);
+  y += actionHeight + scaled(kActionsGap);
 
   // 结果区：原文、译文各一格（只读，可选中）。
   const int innerWidth = width - margin * 2;
