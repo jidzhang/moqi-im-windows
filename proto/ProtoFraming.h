@@ -65,17 +65,27 @@ inline std::string framePayload(const std::string &payload) {
 
 inline bool serializeJsonMessage(const Json::Value &message,
                                  std::string &framedPayload) {
-  Json::StreamWriterBuilder builder;
-  builder["commentStyle"] = "None";
-  builder["indentation"] = "";
-  framedPayload = framePayload(Json::writeString(builder, message));
+  // 每键 4 次 RPC 都走这里。Builder 初始化后只读、无人改动，多线程并发
+  // 读安全；复用常驻 Builder 免去每次调用重建 9 键 settings map 的
+  // malloc/free（1.9.6 上此项开销比真正序列化还大）。writeString 内部
+  // 仍是每次新建 writer，无跨调用状态。
+  static const Json::StreamWriterBuilder kWriterBuilder = [] {
+    Json::StreamWriterBuilder b;
+    b["commentStyle"] = "None";
+    b["indentation"] = "";
+    return b;
+  }();
+  framedPayload = framePayload(Json::writeString(kWriterBuilder, message));
   return true;
 }
 
 inline bool parseJsonPayload(const std::string &payload, Json::Value &message) {
-  Json::CharReaderBuilder builder;
+  // 同上：Builder 常驻只读；reader 仍每次新建（生命周期只覆盖一次 parse，
+  // 不上 thread_local——本头文件也被 TSF DLL 包含，DLL 进第三方进程，
+  // 非平凡 TLS 析构在 Win7/动态卸载场景是隐患）。
+  static const Json::CharReaderBuilder kReaderBuilder;
   Json::String errors;
-  std::unique_ptr<Json::CharReader> reader(builder.newCharReader());
+  std::unique_ptr<Json::CharReader> reader(kReaderBuilder.newCharReader());
   return reader->parse(payload.data(), payload.data() + payload.size(),
                        &message, &errors);
 }
