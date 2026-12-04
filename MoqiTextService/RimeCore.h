@@ -163,6 +163,13 @@ public:
   int (*rimeSchemaOpen)(const char*, rimeapi::Config*) = nullptr;
   int (*rimeConfigClose)(rimeapi::Config*) = nullptr;
   int (*rimeConfigSetInt)(rimeapi::Config*, const char*, int) = nullptr;
+  // 开关记忆落盘（仅 en_spacer）：RimeUserConfigOpen("user") +
+  // SetBool("var/option/<name>") + Close。写回 user.yaml 发生在该配置对象的
+  // 引用全部释放时（daemon 在用户切走时跑 RimeSyncUserData 销毁全部会话），
+  // 不是即时；RimeSetOption 本身只改内存（context.cc set_option），持久化原本
+  // 只发生在 rime 自己的方案选单（switch_translator.cc）。
+  int (*rimeUserConfigOpen)(const char*, rimeapi::Config*) = nullptr;
+  int (*rimeConfigSetBool)(rimeapi::Config*, const char*, int) = nullptr;
 
   const std::wstring& iconDir() const { return iconDir_; }
   // UTF-8 dirs for the rerank data (set by the init thread).

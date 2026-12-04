@@ -80,6 +80,12 @@ inline std::string buildLocalBehaviorPatchBody(const Json::Value& cfg,
     std::snprintf(buf, sizeof(buf), "grammar/non_collocation_penalty: %g",
                   penalty);
     emit(buf);
+    // melt_eng 权重 0.01 **不要上调**（2026-11-30 配对 A/B 实测）：调到
+    // 1.0/2.0 会让英文词劫持短混拼码（的车→December、的啊→dead、不太→不同、
+    // 你来→你了、死人→私人…），d3 −0.65 超守卫线 0.3。英文候选的可见性改由
+    // librime C++ 过滤器 en_keep_filter 在分页前解决（输入不像拼音时英文候选
+    // 领先；只挂全拼方案 rime_frost），权重维持原值。Go 侧镜像
+    // moqi-ime/input_methods/rime/local_behavior.go 同此值。
     emit("melt_eng/initial_quality: 0.01");
     emit("reduce_english_filter/mode: all");
     emit("translator/sentence_quality_boost: -2");

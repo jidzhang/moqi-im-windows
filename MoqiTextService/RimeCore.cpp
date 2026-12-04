@@ -898,6 +898,8 @@ bool RimeRuntime::loadLibrary(const wstring& rimeDir) {
   RESOLVE_PROC("RimeSchemaOpen", rimeSchemaOpen);
   RESOLVE_PROC("RimeConfigClose", rimeConfigClose);
   RESOLVE_PROC("RimeConfigSetInt", rimeConfigSetInt);
+  RESOLVE_PROC("RimeUserConfigOpen", rimeUserConfigOpen);
+  RESOLVE_PROC("RimeConfigSetBool", rimeConfigSetBool);
 #undef RESOLVE_PROC
 
   iconDir_ = rimeDir + L"\\icons";

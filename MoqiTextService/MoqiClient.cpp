@@ -1468,6 +1468,22 @@ bool Client::onPreservedKey(const GUID &guid, Ime::EditSession *session) {
   return false;
 }
 
+// 菜单树里按 id 找 option 名。开关未必在顶层：en_spacer（英文词间自动
+// 空格）挂在"输入设置"子菜单里，只扫顶层会找不到名字而落 RPC——那条路
+// 切的是 daemon 会话，进程内引擎毫发无损（"菜单勾变了打字没变"）。
+static std::string findMenuOption(const Json::Value &items, int id) {
+  if (!items.isArray()) return std::string();
+  for (const auto &it : items) {
+    if (it.get("id", -1).asInt() == id) {
+      const std::string name = it.get("option", "").asString();
+      if (!name.empty()) return name;
+    }
+    const std::string nested = findMenuOption(it["submenu"], id);
+    if (!nested.empty()) return nested;
+  }
+  return std::string();
+}
+
 bool Client::onCommand(UINT id, Ime::TextService::CommandType type) {
   appendRpcTraceLog(L"[onCommand] id=" + std::to_wstring(id) +
                     L" type=" + std::to_wstring(static_cast<int>(type)) +
@@ -1495,16 +1511,12 @@ bool Client::onCommand(UINT id, Ime::TextService::CommandType type) {
       handleRpcResponse(ret, nullptr, false);
       return true;
     }
-    // 菜单开关区（2000+）：daemon 在菜单树里带了 "option"（选项名），
-    // 本地直接翻转；树过期拿不到名字时落 RPC 兜底。
+    // 菜单开关（2000+）：daemon 在菜单树里带了 "option"（选项名），
+    // 本地直接翻转；树过期拿不到名字时落 RPC 兜底。递归整棵树——
+    // 开关可能在子菜单里（en_spacer 在"输入设置"）。
     if (id >= 2000 && id < 3000) {
-      std::string optionName;
-      for (const auto &it : lastMenuItems_) {
-        if (it.get("id", -1).asInt() == static_cast<int>(id)) {
-          optionName = it.get("option", "").asString();
-          break;
-        }
-      }
+      const std::string optionName =
+          findMenuOption(lastMenuItems_, static_cast<int>(id));
       if (!optionName.empty() &&
           localEngine_.toggleOption(optionName.c_str(), ret)) {
         handleRpcResponse(ret, nullptr, false);
