@@ -102,30 +102,53 @@ jobs:
 
           "PROTOBUF_ROOT=$protocRoot" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
-      - name: Fetch x86 rime.dll
+      - name: Fetch engine dlls (x86 + x64)
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          # 引擎组件 rime.dll(x86) 与 gram 同源：内部草稿发布 rime-dll-assets
-          # 抓取，按 API size 校验落盘长度。本地打包走兄弟 librime 工作副本
-          # （install.ps1 候选一），CI 走这里（候选二）。
+          # 引擎双 dll（x86=MoqiDaemon 加载，x64=TSF 宿主+词典预编译加载）与
+          # gram 同源：内部草稿发布 rime-dll-assets 按版本名抓取
+          # （rime-<VER>-x86.dll / rime-<VER>-x64.dll），SHA256SUMS.txt 验哈希，
+          # 不再按裸名 rime.dll + size 抓（2026-12-05 起 x64 不再入库）。
+          # nightly 无 tag，版本取仓库 version.txt（与打包步一致）。
+          # x64 落位 moqi-ime/input_methods/rime/rime.dll（build.ps1 的
+          # prebuild 与 Copy-MoqiImeRuntime 都从这里取）；x86 落位
+          # installer/prebuilt/rime.dll（install.ps1 CI 候选二）。
           $ErrorActionPreference = 'Stop'
           $ProgressPreference = 'SilentlyContinue'
+          $ver = (Get-Content -LiteralPath (Join-Path $env:GITHUB_WORKSPACE 'moqi-im-windows/version.txt') -Raw).Trim()
+          if (-not $ver) { throw 'version.txt is empty' }
           $dllDir = Join-Path $env:GITHUB_WORKSPACE 'moqi-im-windows/installer/prebuilt'
           New-Item -ItemType Directory -Force -Path $dllDir | Out-Null
           $releases = Invoke-RestMethod -Uri "https://api.github.com/repos/$env:GH_REPO/releases?per_page=100" `
             -Headers @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github+json' }
           $assetRelease = $releases | Where-Object { $_.tag_name -eq 'rime-dll-assets' } | Select-Object -First 1
           if (-not $assetRelease) { throw "Internal release 'rime-dll-assets' not found" }
-          $asset = $assetRelease.assets | Where-Object { $_.name -eq 'rime.dll' } | Select-Object -First 1
-          if (-not $asset) { throw "rime.dll asset missing from rime-dll-assets" }
-          $outPath = Join-Path $dllDir 'rime.dll'
-          Invoke-WebRequest -Uri $asset.url -OutFile $outPath `
+          $sums = @{}
+          $sumsAsset = $assetRelease.assets | Where-Object { $_.name -eq 'SHA256SUMS.txt' } | Select-Object -First 1
+          if (-not $sumsAsset) { throw 'SHA256SUMS.txt missing from rime-dll-assets' }
+          $sumsPath = Join-Path $dllDir 'SHA256SUMS.txt'
+          Invoke-WebRequest -Uri $sumsAsset.url -OutFile $sumsPath `
             -Headers @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/octet-stream' }
-          $len = (Get-Item -LiteralPath $outPath).Length
-          if ($len -ne $asset.size) {
-            throw "rime.dll size mismatch: got $len, expected $($asset.size)"
+          foreach ($line in (Get-Content -LiteralPath $sumsPath)) {
+            $t = "$line".Trim()
+            if ($t) { $h, $n = $t -split '\s+', 2; $sums[$n.Trim()] = $h.ToLower() }
+          }
+          $plan = @(
+            @{ Asset = "rime-$ver-x86.dll"; Out = (Join-Path $dllDir 'rime.dll') },
+            @{ Asset = "rime-$ver-x64.dll"; Out = (Join-Path $env:GITHUB_WORKSPACE 'moqi-ime/input_methods/rime/rime.dll') }
+          )
+          New-Item -ItemType Directory -Force -Path (Join-Path $env:GITHUB_WORKSPACE 'moqi-ime/input_methods/rime') | Out-Null
+          foreach ($p in $plan) {
+            $asset = $assetRelease.assets | Where-Object { $_.name -eq $p.Asset } | Select-Object -First 1
+            if (-not $asset) { throw "$($p.Asset) missing from rime-dll-assets" }
+            Invoke-WebRequest -Uri $asset.url -OutFile $p.Out `
+              -Headers @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/octet-stream' }
+            $got = (Get-FileHash -LiteralPath $p.Out -Algorithm SHA256).Hash.ToLower()
+            $want = $sums[$p.Asset]
+            if (-not $want) { throw "no sha256 entry for $($p.Asset) in SHA256SUMS.txt" }
+            if ($got -ne $want) { throw "$($p.Asset) sha256 mismatch: got $got, expected $want" }
           }
 
       - name: Build nightly installer
