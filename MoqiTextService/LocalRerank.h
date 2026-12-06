@@ -35,7 +35,11 @@ struct RerankConfig {
   int floorCount = 30;
   bool mixedPair = true;
   double pairRatio = 999.0;
-  int pairFloor = 300;
+  // 词对次数门槛（2026-12-06 gengx 案 300 → 600）：离线仿真 d3/jp2/d1 全部
+  // 4686 键，300~800 次区间的提升没有一个命中 gold，800 以上才开始误伤；
+  // 更|小 368 / 更|像 356 正落在无效区——它们曾把词频高 28 倍的 更新 压到
+  // 第二。600 取无误差区间 [400, 800] 的上中部。
+  int pairFloor = 600;
   int pairMaxLen = 4;
   double pairWordRatio = 1.0;
   // 整句搭配证据通道 v3（2026-11-20）：判别量=PMI 强搭配对数——
