@@ -845,7 +845,11 @@ void TextService::onLayoutChange(ITfContext* context, TfLayoutCode code, ITfCont
 		[this](Ime::EditSession* session, TfEditCookie cookie) {
 			updateCandidatesWindow(session);
 			updateMessageWindow(session);
-		}
+		},
+		// 本会话以 TF_ES_READ 请求，只做定位查询；inputRectFresh 里创建
+		// dummy anchor 需要写 composition range，必须显式跳过，避免在只读
+		// 会话里尝试 SetText。
+		/*allowWrite=*/false
 	);
 
 	HRESULT sessionResult = E_FAIL;
