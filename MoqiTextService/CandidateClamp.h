@@ -62,11 +62,10 @@ struct CandidateMoveInput {
 	bool captured;        // 锚点已 capture（第二键）
 	bool firstPlacement;  // 窗口新建/重建，或无上一轮锚点
 	bool topChanged;      // 出现换行/新行
-	bool windowVisible;   // 候选窗当前可见
 };
 
 inline CandidateMoveDecision decideCandidateMove(const CandidateMoveInput& in) {
-	// 原生 TSF 宿主：保持 fix-v2 之前的"照常 move"路径，不做换行门控。
+	// 原生 TSF 宿主：照常 move，不做换行门控。
 	if (!in.imeHostUsesImm) {
 		return {CandidateMoveAction::Move, L"native-tsf"};
 	}
@@ -84,32 +83,6 @@ inline CandidateMoveDecision decideCandidateMove(const CandidateMoveInput& in) {
 		return {CandidateMoveAction::Move, L"line-changed"};
 	}
 	return {CandidateMoveAction::Skip, L"wait-trustworthy"};
-}
-
-// 隐藏窗口是否继续 defer 首次 Show。可见窗口不 defer（不隐藏再显示）；
-// 真插入符/可信位置（换行/capture/first-placement）也不 defer。
-inline bool shouldDeferCandidateShow(bool imeHostUsesImm, bool fromRealCaret,
-                                    bool provisional, bool windowVisible,
-                                    bool firstPlacement, bool topChanged) {
-	if (!imeHostUsesImm) {
-		return false;  // 原生 TSF：立即 Show，保持旧行为
-	}
-	if (fromRealCaret) {
-		return false;  // 真插入符：位置已可信，立即 Show
-	}
-	if (!provisional) {
-		return false;
-	}
-	if (windowVisible) {
-		return false;
-	}
-	if (firstPlacement) {
-		return false;
-	}
-	if (topChanged) {
-		return false;
-	}
-	return true;
 }
 
 } // namespace Moqi

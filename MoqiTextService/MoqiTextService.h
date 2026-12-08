@@ -357,6 +357,10 @@ private:
 	void onCandidateShowFallback();
 	static void CALLBACK onCandidateShowFallbackTimer(HWND hwnd, UINT msg, UINT_PTR id, DWORD time);
 	void maybeShowPendingCandidateWindow();
+	// 取消挂起的首次显示（停兜底定时器、清挂起标志）。
+	void clearPendingCandidateShow();
+	// 立即显示候选窗（UI-less 宿主不显示），并取消挂起。所有 Show 的唯一入口。
+	void showCandidateWindowNow();
 	// 纯定位/移动（CUAS 避让/夹取/DPI/日志）。updateAnchor=false 时只移动
 	// 窗口，不更新"上一轮已 capture 锚点"；兜底路径用它，绝不冻结。
 	bool applyCandidateWindowPosition(const RECT& textRect, const wchar_t* reason,
@@ -408,7 +412,6 @@ private:
 	// 上一轮已 capture 的组字锚点（跨组字保留）。用于判断 wait 阶段的
 	// provisional rect 是否还是上一轮的位置；不参与 70ms/第二键冻结判定。
 	bool hasLastCommittedAnchor_;
-	RECT lastCommittedAnchorRect_;
 	// 当前候选窗 HWND 是否已经被 move 摆放。重建窗口后置 false，确保
 	// 首次显示不会停在 0,0 或更旧的坐标。
 	bool candidateWindowPlaced_;
@@ -424,8 +427,8 @@ private:
 	RECT lastProvisionalRect_;
 	UINT_PTR candidateShowFallbackTimerId_;
 	// 本轮组字开始时焦点窗口是否有 HIMC（IMM/CUAS 兼容层宿主）。有才启用
-	// 换行判定 + 推迟显示 + 兜底；原生 TSF 宿主保持 fix-v2 之前的立即 Show/
-	// 照常 move。开始一次、缓存整轮，结束/取消清理。
+	// 换行判定 + 推迟显示 + 兜底；原生 TSF 宿主立即 Show、照常 move。
+	// 开始一次、缓存整轮，结束/取消清理。
 	bool imeHostUsesImm_;
 	std::unique_ptr<Ime::MessageWindow> messageWindow_;
 	UINT messageTimerId_;

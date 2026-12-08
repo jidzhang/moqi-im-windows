@@ -159,77 +159,53 @@ int main() {
   check(pos.x == 1915 && pos.y == 1035,
         "clamp: zero size skips window-width right/bottom clamp");
 
-  // ---- decideCandidateMove / shouldDeferCandidateShow ----
+  // ---- decideCandidateMove ----
   using Moqi::CandidateMoveAction;
 
   auto moveDecision = [](bool imeHostUsesImm, bool fromRealCaret,
                          bool captured, bool firstPlacement,
-                         bool topChanged, bool windowVisible) {
+                         bool topChanged) {
     return Moqi::decideCandidateMove(
-        {imeHostUsesImm, fromRealCaret, captured, firstPlacement,
-         topChanged, windowVisible});
+        {imeHostUsesImm, fromRealCaret, captured, firstPlacement, topChanged});
   };
 
-  auto d0 = moveDecision(false, false, false, false, false, false);
+  auto d0 = moveDecision(false, false, false, false, false);
   check(d0.action == CandidateMoveAction::Move &&
             std::wstring(d0.reason) == L"native-tsf",
         "move: native TSF (himc=0) old line still moves");
 
-  auto d1 = moveDecision(true, false, false, false, false, false);
+  auto d1 = moveDecision(true, false, false, false, false);
   check(d1.action == CandidateMoveAction::Skip &&
             std::wstring(d1.reason) == L"wait-trustworthy",
         "move: IMM host non-real-caret old line waits for trustworthy position");
 
-  auto d2 = moveDecision(true, false, false, false, true, false);
+  auto d2 = moveDecision(true, false, false, false, true);
   check(d2.action == CandidateMoveAction::Move &&
             std::wstring(d2.reason) == L"line-changed",
         "move: IMM host top changed -> move");
 
-  auto d3 = moveDecision(true, false, true, false, false, false);
+  auto d3 = moveDecision(true, false, true, false, false);
   check(d3.action == CandidateMoveAction::Move &&
             std::wstring(d3.reason) == L"anchor-final",
         "move: IMM host captured anchor -> move");
 
-  auto d4 = moveDecision(true, false, false, true, false, false);
+  auto d4 = moveDecision(true, false, false, true, false);
   check(d4.action == CandidateMoveAction::Move &&
             std::wstring(d4.reason) == L"first-placement",
         "move: IMM host first placement -> move");
 
-  auto d5 = moveDecision(true, true, false, false, false, false);
+  auto d5 = moveDecision(true, true, false, false, false);
   check(d5.action == CandidateMoveAction::Move &&
             std::wstring(d5.reason) == L"real-caret",
         "move: real-caret rect moves immediately, no defer gate");
 
-  auto d6 = moveDecision(true, true, false, false, true, false);
+  auto d6 = moveDecision(true, true, false, false, true);
   check(d6.action == CandidateMoveAction::Move &&
             std::wstring(d6.reason) == L"real-caret",
         "move: real-caret takes priority over line-changed");
 
-  auto d7 = moveDecision(true, false, false, false, false, true);
-  check(d7.action == CandidateMoveAction::Skip &&
-            std::wstring(d7.reason) == L"wait-trustworthy",
-        "move: visible window on old line still waits");
-
-  check(!Moqi::shouldDeferCandidateShow(false, false, true, false, false, false),
-        "show: native TSF (himc=0) never defers");
-  check(!Moqi::shouldDeferCandidateShow(true, true, true, false, false, false),
-        "show: real-caret rect never defers (v4)");
-  check(!Moqi::shouldDeferCandidateShow(true, true, true, false, true, false),
-        "show: real-caret rect with top changed never defers");
-  check(!Moqi::shouldDeferCandidateShow(true, false, true, true, false, false),
-        "show: IMM host visible same-position window is not deferred");
-  check(Moqi::shouldDeferCandidateShow(true, false, true, false, false, false),
-        "show: IMM host non-real-caret hidden old-line window is deferred");
-  check(!Moqi::shouldDeferCandidateShow(true, false, true, false, false, true),
-        "show: IMM host hidden top-changed window shows");
-  check(!Moqi::shouldDeferCandidateShow(true, false, false, false, false, false),
-        "show: IMM host captured anchor (non-provisional) shows");
-  check(!Moqi::shouldDeferCandidateShow(true, false, true, false, true, false),
-        "show: IMM host first placement shows");
-
-  // 兜底不 capture 由 MoqiTextService::onCandidateShowFallback 保证：
-  // 它只调用 applyCandidateWindowPosition(updateAnchor=false)，不发 inputRect
-  // 查询，因此不会触发 70ms/second-key capture。纯函数层无对应入口。
+  // 挂起显示的门控由 showCandidates 的内联条件保证（原生 TSF / 已可见 /
+  // UI-less 不挂起），纯函数层无对应入口；这里只锁定 move 判定。
 
   std::printf("\n%d passed, %d failed\n", g_pass, g_fail);
   return g_fail == 0 ? 0 : 1;

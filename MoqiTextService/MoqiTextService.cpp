@@ -167,11 +167,13 @@ void clampCandidateWindowAnchor(HWND candidateHwnd, const RECT& textRect, POINT*
 	// 纯几何夹取在 CandidateClamp.h（供单测）；此处只负责 Win32 取数。
 	clampCandidateWindowPos(pos, work, textRect, width, height);
 
-	std::wostringstream log;
-	log << L"[clampCandidateWindowAnchor] clamped pos=(" << pos->x << L"," << pos->y << L")"
-		<< L" text_rect=(" << textRect.left << L"," << textRect.top << L"," << textRect.right << L"," << textRect.bottom << L")"
-		<< L" size=" << width << L"x" << height;
-	appendCandidateWindowLog(log.str());
+	if (Ime::isTraceLoggingEnabled()) {
+		std::wostringstream log;
+		log << L"[clampCandidateWindowAnchor] clamped pos=(" << pos->x << L"," << pos->y << L")"
+			<< L" text_rect=(" << textRect.left << L"," << textRect.top << L"," << textRect.right << L"," << textRect.bottom << L")"
+			<< L" size=" << width << L"x" << height;
+		appendCandidateWindowLog(log.str());
+	}
 }
 
 void appendTsfDebugLog(const std::wstring& message) {
@@ -393,7 +395,6 @@ TextService::TextService(ImeModule* module):
 	lastCandidateWindowPos_{0, 0},
 	lastCandidateWindowMoveTick_(0),
 	hasLastCommittedAnchor_(false),
-	lastCommittedAnchorRect_{},
 	candidateWindowPlaced_(false),
 	hasFirstProvisionalTop_(false),
 	firstProvisionalTop_(0),
@@ -912,6 +913,8 @@ bool TextService::ensureCandidateWindowValid(const wchar_t* reason) {
 	}
 
 	candidateWindow_ = nullptr;
+	// 旧 HWND 已死，挂在它上面的兜底定时器随之失效。
+	stopCandidateShowFallbackTimer();
 	invalidateCandidateUiCache();
 	return false;
 }
@@ -928,7 +931,7 @@ void TextService::createCandidateWindow(Ime::EditSession* session) {
 		candidateWindow_ = new Moqi::CandidateWindow(this, session); // assigning to smart ptr also inrease ref count
 		candidateWindow_->Release();  // decrease ref count caused by new
 		candidateWindowPlaced_ = false;
-		candidateShowFallbackTimerId_ = 0;
+		stopCandidateShowFallbackTimer();
 
 		candidateWindow_->setFont(font_);
 		candidateWindow_->setCommentFont(commentFont_);
@@ -956,7 +959,7 @@ void TextService::createCandidateWindow(Ime::EditSession* session) {
 		else {
 			appendCandidateWindowLog(L"[TextService::createCandidateWindow] elementMgr unavailable");
 		}
-		candidateWindow_->Show(shouldShowCandidateWindowUI_ ? TRUE : FALSE);
+		// 不在这里 Show：窗口尚未定位（在 (0,0)），由调用方在定位后显示。
 		if (!shouldShowCandidateWindowUI_) {
 			appendCandidateWindowLog(L"[TextService::createCandidateWindow] candidate window suppressed by UI-less host");
 		}
@@ -965,6 +968,7 @@ void TextService::createCandidateWindow(Ime::EditSession* session) {
 
 void TextService::destroyCandidateWindow() {
 	stopCandidateFocusWatchdog();
+	clearPendingCandidateShow();
 	if (validCandidateListElementId_) {
 		auto elementMgr = Ime::ComPtr<ITfUIElementMgr>::queryFrom(threadMgr());
 		if (elementMgr) {
@@ -1045,18 +1049,20 @@ void TextService::updateCandidates(Ime::EditSession* session) {
 
 	if (showingCandidates_) {
 		if (!pendingCandidateShow_) {
-			candidateWindow_->Show(shouldShowCandidateWindowUI_ ? TRUE : FALSE);
-		} else if (moved) {
-			candidateWindow_->Show(TRUE);
-			pendingCandidateShow_ = false;
-			stopCandidateShowFallbackTimer();
+			showCandidateWindowNow();
+		} else if (moved && !candidates_.empty()) {
+			// 候选已清空（上屏/取消）时不解除挂起：紧接着的 hideCandidates 会
+			// 隐藏，这里 Show 会闪一个空窗。
+			maybeShowPendingCandidateWindow();
 		}
 		startCandidateFocusWatchdog();
-		std::wostringstream log;
-		log << L"[TextService::updateCandidates] ensured visibility should_show_ui="
-			<< boolText(shouldShowCandidateWindowUI_)
-			<< L" pending_show=" << boolText(pendingCandidateShow_);
-		appendCandidateWindowLog(log.str());
+		if (Ime::isTraceLoggingEnabled()) {
+			std::wostringstream log;
+			log << L"[TextService::updateCandidates] ensured visibility should_show_ui="
+				<< boolText(shouldShowCandidateWindowUI_)
+				<< L" pending_show=" << boolText(pendingCandidateShow_);
+			appendCandidateWindowLog(log.str());
+		}
 	}
 
 	if (contentChanged && validCandidateListElementId_) {
@@ -1077,10 +1083,8 @@ void TextService::updateCandidatesWindow(Ime::EditSession* session) {
         candidateWindow_->syncOwner(session);
 		const bool moved = moveCandidateWindowToInputRect(
 			session, L"updateCandidatesWindow", true);
-		if (moved && pendingCandidateShow_) {
-			candidateWindow_->Show(TRUE);
-			pendingCandidateShow_ = false;
-			stopCandidateShowFallbackTimer();
+		if (moved) {
+			maybeShowPendingCandidateWindow();
 		}
     }
 }
@@ -1242,24 +1246,24 @@ bool TextService::moveCandidateWindowToInputRect(Ime::EditSession* session, cons
 	const bool firstPlacement = !hasLastCommittedAnchor_ || !candidateWindowPlaced_;
 	const bool topChanged =
 		hasFirstProvisionalTop_ && textRect.top != firstProvisionalTop_;
-	const bool windowVisible = candidateWindow_ && candidateWindow_->isVisible();
 	const Moqi::CandidateMoveInput moveInput{
 		imeHostUsesImm_,
 		fromRealCaret,
 		!provisional,
 		firstPlacement,
 		topChanged,
-		windowVisible,
 	};
 	const Moqi::CandidateMoveDecision moveDecision =
 		Moqi::decideCandidateMove(moveInput);
 	if (moveDecision.action == Moqi::CandidateMoveAction::Skip) {
-		std::wostringstream log;
-		log << L"[TextService::" << reason
-			<< L"] skip move: " << moveDecision.reason
-			<< L" rect=(" << textRect.left << L"," << textRect.top
-			<< L"," << textRect.right << L"," << textRect.bottom << L")";
-		appendCandidateWindowLog(log.str());
+		if (Ime::isTraceLoggingEnabled()) {
+			std::wostringstream log;
+			log << L"[TextService::" << reason
+				<< L"] skip move: " << moveDecision.reason
+				<< L" rect=(" << textRect.left << L"," << textRect.top
+				<< L"," << textRect.right << L"," << textRect.bottom << L")";
+			appendCandidateWindowLog(log.str());
+		}
 		return false;
 	}
 
@@ -1281,30 +1285,32 @@ bool TextService::applyCandidateWindowPosition(const RECT& textRect,
 		compositionRect.bottom + kCuasCompositionGapPx > nextPos.y) {
 		nextPos.y = compositionRect.bottom + kCuasCompositionGapPx;
 	}
+	// 节流前先做一次廉价比较，命中 50ms 同位置窗口时再按当前窗口尺寸钳边并
+	// 复比：窗口刚被内容撑大（贴边时需要翻到上方/左移）时钳边后的位置与上次
+	// 不同，不会被节流吞掉；位置没变则省掉钳边的 Win32 取数。
 	const ULONGLONG now = ::GetTickCount64();
-	if (throttleSamePosition && hasLastCandidateWindowPos_ &&
-		lastCandidateWindowPos_.x == nextPos.x &&
-		lastCandidateWindowPos_.y == nextPos.y &&
+	const auto samePos = [&](POINT pos) {
+		return lastCandidateWindowPos_.x == pos.x && lastCandidateWindowPos_.y == pos.y;
+	};
+	candidateWindowPlaced_ = true;
+	if (updateAnchor) {
+		hasLastCommittedAnchor_ = true;
+	}
+	if (throttleSamePosition && hasLastCandidateWindowPos_ && samePos(nextPos) &&
 		now - lastCandidateWindowMoveTick_ < kCandidateWindowMoveThrottleMs) {
-		candidateWindowPlaced_ = true;
-		if (updateAnchor) {
-			lastCommittedAnchorRect_ = textRect;
-			hasLastCommittedAnchor_ = true;
+		clampCandidateWindowAnchor(candidateWindow_->hwnd(), textRect, &nextPos);
+		if (samePos(nextPos)) {
+			return false;
 		}
-		return false;
+	} else {
+		clampCandidateWindowAnchor(candidateWindow_->hwnd(), textRect, &nextPos);
 	}
 
-	clampCandidateWindowAnchor(candidateWindow_->hwnd(), textRect, &nextPos);
 	candidateWindow_->move(nextPos.x, nextPos.y);
 	checkCandidateWindowDpiChanged();
-	candidateWindowPlaced_ = true;
 	hasLastCandidateWindowPos_ = true;
 	lastCandidateWindowPos_ = nextPos;
 	lastCandidateWindowMoveTick_ = now;
-	if (updateAnchor) {
-		lastCommittedAnchorRect_ = textRect;
-		hasLastCommittedAnchor_ = true;
-	}
 
 	std::wostringstream log;
 	log << L"[TextService::" << reason << L"] moved left=" << nextPos.x
@@ -1339,23 +1345,14 @@ void TextService::showCandidates(Ime::EditSession* session) {
 		checkCandidateWindowDpiChanged();
 		const bool wasVisible = candidateWindow_->isVisible();
 		if (!imeHostUsesImm_ || wasVisible || !shouldShowCandidateWindowUI_) {
-			// 原生 TSF 宿主保持 fix-v2 之前的行为：立即 Show、照常 move。
-			// 连续组字未隐藏的 IMM 宿主也不隐藏再显示。
-			candidateWindow_->Show(shouldShowCandidateWindowUI_ ? TRUE : FALSE);
-			pendingCandidateShow_ = false;
-			stopCandidateShowFallbackTimer();
-			if (!imeHostUsesImm_) {
-			} else if (wasVisible) {
-			}
+			// 原生 TSF 宿主立即 Show、照常 move；连续组字未隐藏的 IMM 宿主
+			// 也不隐藏再显示。
+			showCandidateWindowNow();
 		} else {
 			// 本轮隐藏：先尝试可信位置；没有则挂起 Show，等换行/capture/兜底。
 			pendingCandidateShow_ = true;
-			const bool moved = moveCandidateWindowToInputRect(
-				session, L"showCandidates", false);
-			if (moved) {
-				candidateWindow_->Show(TRUE);
-				pendingCandidateShow_ = false;
-				stopCandidateShowFallbackTimer();
+			if (moveCandidateWindowToInputRect(session, L"showCandidates", false)) {
+				maybeShowPendingCandidateWindow();
 			} else {
 				startCandidateShowFallbackTimer();
 			}
@@ -1370,8 +1367,7 @@ void TextService::showCandidates(Ime::EditSession* session) {
 // hide candidate list window
 void TextService::hideCandidates(bool preserveRecoveryState) {
 	stopCandidateFocusWatchdog();
-	stopCandidateShowFallbackTimer();
-	pendingCandidateShow_ = false;
+	clearPendingCandidateShow();
 	hasLastProvisionalRect_ = false;
 	if (!tsfCandidateUiEnabled()) {
 		showingCandidates_ = false;
@@ -1478,7 +1474,8 @@ static const UINT_PTR kCandidateShowFallbackTimerId = 3;
 static const UINT kCandidateShowFallbackMs = 80;
 
 void TextService::startCandidateShowFallbackTimer() {
-	if (!candidateWindow_ || candidateShowFallbackTimerId_ || !pendingCandidateShow_) {
+	if (!candidateWindow_ || !candidateWindow_->hwnd() ||
+		candidateShowFallbackTimerId_ || !pendingCandidateShow_) {
 		return;
 	}
 	candidateShowFallbackTimerId_ = ::SetTimer(
@@ -1486,6 +1483,12 @@ void TextService::startCandidateShowFallbackTimer() {
 		kCandidateShowFallbackTimerId,
 		kCandidateShowFallbackMs,
 		(TIMERPROC)TextService::onCandidateShowFallbackTimer);
+	if (!candidateShowFallbackTimerId_) {
+		// 定时器没建起来就没有别的解除挂起路径：按兜底语义原位立即显示。
+		appendCandidateWindowLog(
+			L"[TextService::startCandidateShowFallbackTimer] SetTimer failed; showing in place");
+		maybeShowPendingCandidateWindow();
+	}
 }
 
 void TextService::stopCandidateShowFallbackTimer() {
@@ -1500,18 +1503,16 @@ void TextService::onCandidateShowFallback() {
 	if (!pendingCandidateShow_ || !isComposing()) {
 		return;
 	}
-	// v4：兜底只负责"最晚显示"，绝不参与冻结。
-	// 这里不再发会走 inputRect 的查询（v3 的 70ms capture 就是被兜底的
-	// out-of-key 查询顺带触发的），只用 move 阶段缓存的 provisional rect
-	// 直接移动；updateAnchor=false 保证不写 lastCommittedAnchor_。
+	// 兜底只负责"最晚显示"，绝不参与冻结。
+	// 这里不发会走 inputRect 的查询（70ms capture 会被兜底的 out-of-key
+	// 查询顺带触发），只用 move 阶段缓存的 provisional rect 直接移动；
+	// updateAnchor=false 保证不写 lastCommittedAnchor_。
+	// 一次 provisional 都没取到时保持原位置显示，避免整轮看不见。
 	if (hasLastProvisionalRect_) {
 		applyCandidateWindowPosition(
 			lastProvisionalRect_, L"showFallback", false, false);
-		maybeShowPendingCandidateWindow();
-	} else {
-		// 一次 provisional 都没取到时保持原位置显示，避免整轮看不见。
-		maybeShowPendingCandidateWindow();
 	}
+	maybeShowPendingCandidateWindow();
 }
 
 // static
@@ -1528,13 +1529,23 @@ void CALLBACK TextService::onCandidateShowFallbackTimer(
 	}
 }
 
+void TextService::clearPendingCandidateShow() {
+	stopCandidateShowFallbackTimer();
+	pendingCandidateShow_ = false;
+}
+
+void TextService::showCandidateWindowNow() {
+	clearPendingCandidateShow();
+	if (candidateWindow_) {
+		candidateWindow_->Show(shouldShowCandidateWindowUI_ ? TRUE : FALSE);
+	}
+}
+
 void TextService::maybeShowPendingCandidateWindow() {
-	if (!pendingCandidateShow_ || !candidateWindow_) {
+	if (!pendingCandidateShow_) {
 		return;
 	}
-	candidateWindow_->Show(shouldShowCandidateWindowUI_ ? TRUE : FALSE);
-	pendingCandidateShow_ = false;
-	stopCandidateShowFallbackTimer();
+	showCandidateWindowNow();
 }
 
 // message window
@@ -1849,7 +1860,7 @@ void TextService::applyUiLessOverrideState() {
 	if (candidateWindow_) {
 		candidateWindow_->setPreeditText(effectiveInlinePreedit() ? L"" : candidatePreedit_);
 		candidateWindow_->setPreeditCursor(effectiveInlinePreedit() ? 0 : candidatePreeditCursor_);
-		candidateWindow_->Show(shouldShowCandidateWindowUI_ ? TRUE : FALSE);
+		showCandidateWindowNow();
 	}
 	if (effectiveUiLess()) {
 		hideMessage();
