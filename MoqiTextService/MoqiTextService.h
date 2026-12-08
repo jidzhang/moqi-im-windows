@@ -94,6 +94,7 @@ public:
 	// if forced is true, the composition is terminated by others, such as
 	// the input focus is grabbed by another application.
 	// if forced is false, the composition is terminated gracefully by endComposition().
+	virtual void onCompositionStarted() override;
 	virtual void onCompositionTerminated(bool forced);
 
 	virtual void onLangProfileActivated(REFIID lang);
@@ -349,6 +350,18 @@ private:
 	void checkCandidateFocus();
 	static void CALLBACK onCandidateFocusWatchdog(HWND hwnd, UINT msg, UINT_PTR id, DWORD time);
 
+	// 首次显示兜底：隐藏窗口在本轮拿到可信位置（换行/capture）之前不 Show；
+	// 若兜底到期仍没有，用当时最新 provisional rect 先 move 再 Show。
+	void startCandidateShowFallbackTimer();
+	void stopCandidateShowFallbackTimer();
+	void onCandidateShowFallback();
+	static void CALLBACK onCandidateShowFallbackTimer(HWND hwnd, UINT msg, UINT_PTR id, DWORD time);
+	void maybeShowPendingCandidateWindow();
+	// 纯定位/移动（CUAS 避让/夹取/DPI/日志）。updateAnchor=false 时只移动
+	// 窗口，不更新"上一轮已 capture 锚点"；兜底路径用它，绝不冻结。
+	bool applyCandidateWindowPosition(const RECT& textRect, const wchar_t* reason,
+	                                  bool throttleSamePosition, bool updateAnchor);
+
 	void updateLangButtons(); // update status of language bar buttons
 	// bug#21 现场取证：把"我们注册了哪些按钮 + msctf 侧栏项总数"打到
 	// tsf-key-guard.log，用于区分图标没加载 / 栏项没注册 / msctf 不来问。
@@ -392,6 +405,28 @@ private:
 	bool hasLastCandidateWindowPos_;
 	POINT lastCandidateWindowPos_;
 	ULONGLONG lastCandidateWindowMoveTick_;
+	// 上一轮已 capture 的组字锚点（跨组字保留）。用于判断 wait 阶段的
+	// provisional rect 是否还是上一轮的位置；不参与 70ms/第二键冻结判定。
+	bool hasLastCommittedAnchor_;
+	RECT lastCommittedAnchorRect_;
+	// 当前候选窗 HWND 是否已经被 move 摆放。重建窗口后置 false，确保
+	// 首次显示不会停在 0,0 或更旧的坐标。
+	bool candidateWindowPlaced_;
+	// 本轮第一个 provisional rect 的 top（上一轮锚点所在行）。换行判断的
+	// 唯一基准；onCompositionStarted 重置。
+	bool hasFirstProvisionalTop_;
+	int firstProvisionalTop_;
+	// 隐藏窗口等待可信位置时，首次 Show 被挂起。
+	bool pendingCandidateShow_;
+	// 最新 provisional rect 缓存：兜底直接 move+Show，不再发会 capture 的
+	// inputRect 查询。组字边界清理。
+	bool hasLastProvisionalRect_;
+	RECT lastProvisionalRect_;
+	UINT_PTR candidateShowFallbackTimerId_;
+	// 本轮组字开始时焦点窗口是否有 HIMC（IMM/CUAS 兼容层宿主）。有才启用
+	// 换行判定 + 推迟显示 + 兜底；原生 TSF 宿主保持 fix-v2 之前的立即 Show/
+	// 照常 move。开始一次、缓存整轮，结束/取消清理。
+	bool imeHostUsesImm_;
 	std::unique_ptr<Ime::MessageWindow> messageWindow_;
 	UINT messageTimerId_;
 	UINT_PTR candidateFocusWatchdogTimerId_;
