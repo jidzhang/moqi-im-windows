@@ -218,10 +218,34 @@ std::wstring currentSchemeSetDirName();
 std::string readFileUtf8(const std::wstring& path);
 void writeFileUtf8(const std::wstring& path, const std::string& content);
 
-// In-proc rime_frost.custom.yaml: backend patch lines verbatim (engine
-// behavior parity). 阶段3注：用户词典开启（多进程共享实证，见 24-交接）。
-std::string buildInProcCustomPatch(const std::wstring& backendUserDir,
-                                   const std::wstring& sharedDataDir = L"");
+// ------------------------------------------------ 引擎行为补丁的文件归属 --
+// 产品动态补丁（gram/纠错四边/前缀惯性等，生成器见 LocalBehaviorPatch.h）
+// 只写托管文件 moqi_runtime.yaml；rime_frost.custom.yaml 完全归用户
+// （2026-12-14 定案，终结"重部署/重启覆盖用户手改"）。两者由随包
+// rime_frost.schema.yaml 顶部的根级 __patch 链挂接：
+//   __patch: [moqi_runtime:/patch?, rime_frost.custom:/patch?]
+// 列表后者胜——用户文件对同键有一票否决权；缺文件（?）静默跳过。
+extern const wchar_t kRuntimePatchFileName[];  // moqi_runtime.yaml
+extern const wchar_t kUserCustomFileName[];    // rime_frost.custom.yaml
+
+// 托管标记前缀：本产品历代托管文件（Go "local_behavior.json" 与 C++
+// "local engine"）正文都以其开头；用户手写文件不含。
+bool startsWithManagedMark(const std::string& body);
+
+// 守卫写入（Go writeFrostCustomPatch 同语义）：目标不存在或为托管文件时
+// 写入；用户手写文件不覆盖。内容相同则跳过。返回是否落盘。
+bool writeOwnedPatchFile(const std::wstring& path, const std::string& patch);
+
+// 迁移：删除旧版托管的 rime_frost.custom.yaml（内容已由 moqi_runtime.yaml
+// 接管）；无标记的用户文件原样保留。返回是否删除了文件。
+bool migrateLegacyManagedCustom(const std::wstring& userDir);
+
+// 整包用户目录清理：删除本产品托管的遗留补丁文件（两类都查），用户文件不动。
+void removeStaleManagedPatches(const std::wstring& userDir);
+
+// 生成产品运行时补丁全文（读 local_behavior.json / contextual_config.json，
+// 扫描各目录 .gram 定 grammar 档）。
+std::string buildLocalBehaviorPatch(const std::wstring& sharedDataDir);
 
 // --------------------------------------------------- 置顶短语/超级简拼 ----
 // Go custom_phrase.go / super_abbrev.go 的轻量等价物：文件解析、前缀匹配、

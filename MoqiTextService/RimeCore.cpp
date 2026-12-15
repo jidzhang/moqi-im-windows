@@ -375,6 +375,48 @@ void writeFileUtf8(const wstring& path, const string& content) {
   file.write(content.data(), static_cast<streamsize>(content.size()));
 }
 
+// ------------------------------------------ 引擎行为补丁的文件归属（见头文件）--
+const wchar_t kRuntimePatchFileName[] = L"moqi_runtime.yaml";
+const wchar_t kUserCustomFileName[] = L"rime_frost.custom.yaml";
+
+bool startsWithManagedMark(const string& body) {
+  return body.rfind("# managed by moqi", 0) == 0;
+}
+
+bool writeOwnedPatchFile(const wstring& path, const string& patch) {
+  if (patch.empty()) {
+    return false;
+  }
+  if (const string existing = readFileUtf8(path); !existing.empty()) {
+    if (!startsWithManagedMark(existing)) {
+      return false;  // 用户手写文件不覆盖
+    }
+    if (existing == patch) {
+      return false;  // 内容未变
+    }
+  }
+  writeFileUtf8(path, patch);
+  return true;
+}
+
+namespace {
+bool deleteIfManaged(const wstring& path) {
+  if (!startsWithManagedMark(readFileUtf8(path))) {
+    return false;
+  }
+  return ::DeleteFileW(path.c_str()) != 0;
+}
+}  // namespace
+
+bool migrateLegacyManagedCustom(const wstring& userDir) {
+  return deleteIfManaged(userDir + L"\\" + kUserCustomFileName);
+}
+
+void removeStaleManagedPatches(const wstring& userDir) {
+  deleteIfManaged(userDir + L"\\" + kUserCustomFileName);
+  deleteIfManaged(userDir + L"\\" + kRuntimePatchFileName);
+}
+
 // Builds the in-proc rime_frost.custom.yaml: the backend's generated patch
 // (engine behavior parity: grammar, typo edges, mixed-input learning rules).
 // 阶段3（2026-11-01）：用户词典开启。实测 rime userdb（leveldb 封装）在本
@@ -412,9 +454,12 @@ string detectAutoGrammar(const vector<wstring>& dirs) {
   }
   return best;
 }
+}  // namespace
 
 // Builds the product-behavior patch that Go used to generate from
 // local_behavior.json (grammar, typo edges, mixed-input learning rules).
+// 产品运行时补丁唯一生成器：requestInit 与「重新部署」都经它出稿，
+// 落盘走 writeOwnedPatchFile（托管 moqi_runtime.yaml，2026-12-14 定案）。
 string buildLocalBehaviorPatch(const wstring& sharedDataDir) {
   Json::Value cfg;
   const wstring path = moqiAppDataDir() + L"\\local_behavior.json";
@@ -463,41 +508,6 @@ string buildLocalBehaviorPatch(const wstring& sharedDataDir) {
     }
   }
   return buildLocalBehaviorPatchBody(cfg, contextual, lang);
-}
-}  // namespace
-
-string buildInProcCustomPatch(const wstring& backendUserDir,
-                              const wstring& sharedDataDir) {
-  const string backendPatch =
-      readFileUtf8(backendUserDir + L"\\rime_frost.custom.yaml");
-  string body = buildLocalBehaviorPatch(sharedDataDir);
-  if (body.empty()) body = "# managed by moqi local engine\npatch:\n";
-  // 单引擎架构（2026-11-04）后 daemon 的 backendUserDir 与写入目标常为同一
-  // 目录——把本工具旧输出合并回新块等于每次启动追加一块，且 YAML 重复键
-  // 后者生效，lite→std 覆盖升级后旧档 grammar/language（zh-moqi-lite）永远
-  // 压住新档，std 引擎每会话报 gram 缺失 ERROR（2026-11-08 实测 17 块
-  // 堆积+15 套 glog 三件套）。托管文件全量由生成器接管；仅无 marker 的
-  // 用户 custom yaml（方案集目录，如雾凇）仍合并。
-  if (!backendPatch.empty() &&
-      backendPatch.rfind("# managed by moqi", 0) != 0) {
-    istringstream stream(backendPatch);
-    string line;
-    while (getline(stream, line)) {
-      if (!line.empty() && line.back() == '\r') {
-        line.pop_back();
-      }
-      if (line.empty() || line[0] == '#' || line.rfind("patch:", 0) == 0) {
-        continue;
-      }
-      body += line;
-      body += '\n';
-    }
-  }
-  // 2026-11-01 曾因多进程共享一个 RimeInProc 开 userdb 触发 LevelDB LOCK
-  // 回滚禁用；2026-11-02 起改为**每进程独立子目录**（p-<hex>），userdb 重新
-  // 打开——学习经 rime 原生 sync 快照汇入主词典（见 requestInit 尾部与
-  // exportUserDbSnapshot）。
-  return body;
 }
 
 // ------------------------------------------ 置顶短语 / 超级简拼（Go 等价）--
@@ -966,25 +976,20 @@ void RimeRuntime::requestInit(const wstring& programDir,
     }
 
     // Seed the engine-behavior patch before deployment picks it up.
-    // 用户自带整包（如雾凇）时不再写产品补丁，避免污染标准用户目录。
+    // 产品补丁只写托管文件 moqi_runtime.yaml；rime_frost.custom.yaml 完全
+    // 归用户（2026-12-14 定案）：旧版托管遗留文件在此一次性迁移删除，
+    // 用户手写文件原样保留，由随包 schema 的根级 __patch 链应用。
     const bool userOwnsDefault =
         filesystem::exists(userDir + L"\\default.yaml");
     if (userOwnsDefault) {
-      // 用户自带整包（如雾凇）：清掉老版本遗留的产品补丁，保持标准目录干净。
-      const wstring stalePath = userDir + L"\\rime_frost.custom.yaml";
-      if (readFileUtf8(stalePath).find("managed by moqi") != string::npos) {
-        ::DeleteFileW(stalePath.c_str());
-      }
+      // 用户自带整包（如雾凇）：清掉老版本遗留的产品补丁，保持标准目录
+      // 干净，不写任何产品补丁（其 schema 非随包文件，__patch 链不在场）。
+      removeStaleManagedPatches(userDir);
     } else {
-      const string patch = buildInProcCustomPatch(backendUserDir, sharedDir);
-      const wstring patchPath = userDir + L"\\rime_frost.custom.yaml";
-      const string existing = readFileUtf8(patchPath);
-      if (!existing.empty() &&
-          existing.rfind("# managed by moqi", 0) != 0) {
-        // 用户手工维护的同名文件不覆盖（与 Go writeFrostCustomPatch 同
-        // 语义；雾凇整包场景由上方 userOwnsDefault 分支处理）。
-      } else if (existing != patch) {
-        writeFileUtf8(patchPath, patch);
+      migrateLegacyManagedCustom(userDir);
+      if (const string patch = buildLocalBehaviorPatch(sharedDir);
+          !patch.empty()) {
+        writeOwnedPatchFile(userDir + L"\\" + kRuntimePatchFileName, patch);
       }
     }
 
