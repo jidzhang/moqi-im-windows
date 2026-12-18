@@ -68,12 +68,6 @@ LRESULT CALLBACK PanelWindow::editSubclassProc(HWND edit, UINT msg, WPARAM wp,
         ::SendMessageW(edit, EM_REPLACESEL, TRUE, reinterpret_cast<LPARAM>(L""));
       }
       return 0;
-    case WM_LBUTTONUP: {
-      // 鼠标选中（拖选、双击选词、Shift+单击扩选）在松开时定局：选中即复制。
-      const LRESULT result = ::DefSubclassProc(edit, msg, wp, lp);
-      self->copySelection(edit);
-      return result;
-    }
     case WM_SETFOCUS:
       // 结果区不该留住键盘焦点：点进去选中文字后焦点还给输入区，接着打字不丢。
       if (edit != self->edit_) {
@@ -116,11 +110,6 @@ LRESULT PanelWindow::onEditKeyUp(HWND edit, UINT message, WPARAM wp, LPARAM lp) 
   if (swallowedUps_.erase(vk) != 0) return 0;
   BYTE states[256] = {};
   ::GetKeyboardState(states);
-  // 键盘拉选区（Shift+方向键等）：这一下按下要等引擎回包后才真正回放，
-  // 所以延后一点再看选区。
-  if (isNavigationKey(vk) && (states[VK_SHIFT] & 0x80) != 0) {
-    ::SetTimer(hwnd_, kTimerSelection, 220, nullptr);
-  }
   holdKey(edit, message, wp, lp, states);
   return 0;
 }
@@ -157,6 +146,22 @@ void PanelWindow::replayKey(const HeldKey& held) {
   std::memcpy(saved, held.states, sizeof(saved));
   BYTE now[256];
   const bool haveNow = ::GetKeyboardState(now) != FALSE;
+  const UINT vk = static_cast<UINT>(held.msg.wParam);
+  // 导航键的 KEYDOWN 必须直达编辑框原过程：DefSubclassProc 只在子类过程
+  // 自己的调用栈上才把消息传下去，而回放发生在主窗口过程（引擎回包处理）
+  // 里，实测是静默 no-op——这就是"键盘移动不了光标"的根因。字母不受影响，
+  // 因为它的效果走 TranslateMessage 生成的 WM_CHAR（排队消息照常分发）。
+  // 摘子类后 SendMessage 直达原过程；期间用扣键时刻的键盘状态，让
+  // Shift+方向（扩展选区）、Ctrl+方向（按词跳）读到按下那一刻的修饰键。
+  if (held.msg.message == WM_KEYDOWN && isNavigationKey(vk)) {
+    ::SetKeyboardState(saved);
+    ::RemoveWindowSubclass(held.msg.hwnd, &PanelWindow::editSubclassProc, 1);
+    ::SendMessageW(held.msg.hwnd, held.msg.message, held.msg.wParam, held.msg.lParam);
+    if (haveNow) ::SetKeyboardState(now);
+    ::SetWindowSubclass(held.msg.hwnd, &PanelWindow::editSubclassProc, 1,
+                        reinterpret_cast<DWORD_PTR>(this));
+    return;
+  }
   ::SetKeyboardState(saved);
   MSG msg = held.msg;
   ::TranslateMessage(&msg);
@@ -229,8 +234,6 @@ bool PanelWindow::copySelection(HWND edit) {
   setStatus(L"Copy failed: the clipboard is busy, please retry.", StatusKind::Error);
   return false;
 }
-
-void PanelWindow::autoCopySelections() { copySelection(edit_); }
 
 void PanelWindow::doCopySource() {
   const std::wstring text = trimmed(controlText(edit_));

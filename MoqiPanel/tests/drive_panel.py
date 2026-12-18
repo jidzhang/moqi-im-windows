@@ -40,8 +40,6 @@ import sys
 import time
 from ctypes import wintypes
 
-from PIL import ImageGrab
-
 user32 = ctypes.windll.user32
 kernel32 = ctypes.windll.kernel32
 try:
@@ -305,6 +303,11 @@ def main():
         return last
 
     def shot(name):
+        try:
+            from PIL import ImageGrab
+        except ImportError:
+            print("  screenshot skipped (PIL not installed)")
+            return ""
         path = os.path.join(out_dir, name)
         ImageGrab.grab(window=hwnd).save(path)
         return path
@@ -364,7 +367,7 @@ def main():
         expect(window_text(edit).endswith("明天") and not window_text(edit).endswith("shangwu"),
                "Esc clears the composition, keeps committed text (edit: %r)" % window_text(edit))
 
-        print("== 5. select in result area -> auto copy ==")
+        print("== 5. select in result area -> no auto copy ==")
         if translation:
             user32.PostMessageW(ctypes.c_void_p(result_trans), WM_LBUTTONDOWN, 1, (8 << 16) | 8)
             time.sleep(0.05)
@@ -373,8 +376,8 @@ def main():
             user32.PostMessageW(ctypes.c_void_p(result_trans), WM_LBUTTONUP, 0, (8 << 16) | 60)
             time.sleep(0.5)
             clip = clipboard_text() or ""
-            expect(clip != "" and clip in translation,
-                   "selecting text in the result area copies it (got %r)" % clip[:40])
+            expect(clip == translation,
+                   "selecting in the result area leaves the clipboard alone (got %r)" % clip[:40])
 
         if translation:
             print("== 6. restore ==")
@@ -407,8 +410,12 @@ def main():
             fields = [cid for _h, cls, cid in child_controls(settings) if cls == "Edit"]
             expect(len(fields) == 5, "settings dialog has 5 input fields (got %d)" % len(fields))
             path = os.path.join(out_dir, "panel-settings.png")
-            ImageGrab.grab(window=settings).save(path)
-            print("  screenshot: %s" % path)
+            try:
+                from PIL import ImageGrab
+                ImageGrab.grab(window=settings).save(path)
+                print("  screenshot: %s" % path)
+            except ImportError:
+                print("  screenshot skipped (PIL not installed)")
             user32.PostMessageW(ctypes.c_void_p(settings), WM_KEYDOWN, 0x1B, 1)  # Esc
             time.sleep(0.5)
             gone = top_window_of_class(proc.pid, "MoqiPanelSettings") is None

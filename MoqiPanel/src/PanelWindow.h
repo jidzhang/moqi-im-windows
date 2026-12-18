@@ -55,7 +55,7 @@ private:
     kIdStatus,
     kIdCounter,
   };
-  enum TimerId { kTimerSelection = 1, kTimerGeometry };
+  enum TimerId { kTimerGeometry = 1 };
   enum class StatusKind { Neutral, Success, Warn, Error };
 
   // 被扣住的按键：引擎说"没吃"才用扣住时的键盘状态原样回放给编辑框。
@@ -114,7 +114,6 @@ private:
   void toggleTopMost(bool on);
   void openSettings();
   bool copySelection(HWND edit);
-  void autoCopySelections();
   void clearTranslatedSpan();
 
   // 界面杂项

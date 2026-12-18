@@ -10,7 +10,7 @@ Two layers, both checked against the shipped folder:
      "好,") and after Shift round trips.
   2. Chinese punctuation that is already in the edit area (pasted from
      elsewhere) is converted when copied. Every copy path is driven: 【复制
-     原文】, Ctrl+A, mouse drag select and Ctrl+C.
+     原文】, Ctrl+A and Ctrl+C (drag select no longer auto copies).
   3. The patch is not part of librime's deploy dirty check, so changing it
      (new package copied over an old folder, or the patch deleted to get
      Chinese punctuation back) must still redeploy: the panel stamps the
@@ -299,9 +299,10 @@ def main():
             expect(dp.clipboard_text() == want, "Ctrl+A converts")
         sentinel()
         drag_select_all()
-        expect(dp.clipboard_text() == want, "mouse drag select converts")
+        time.sleep(0.5)
+        expect(dp.clipboard_text() == "sentinel",
+               "mouse drag select does not auto copy anymore")
         if usable:
-            sentinel()
             press(edit, 0x43, 0x2E, ctrl=True)  # Ctrl+C goes through the WM_COPY hook
             time.sleep(0.5)
             expect(dp.clipboard_text() == want, "Ctrl+C converts")

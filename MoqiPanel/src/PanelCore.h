@@ -6,7 +6,7 @@
 namespace MoqiPanel {
 
 // 进剪贴板文本的唯一出口：中文/全角标点 → 英文/半角。
-// 四条复制路径（翻译并复制、复制原文、重新复制、选中自动复制）都必须经过它，
+// 三条复制路径（翻译并复制、复制原文、重新复制）与 Ctrl+C/Ctrl+A 的选中复制都必须经过它，
 // 映射规则只写在这一处——以后新增复制路径不会漏。
 std::wstring convertPunctuation(const std::wstring& text);
 

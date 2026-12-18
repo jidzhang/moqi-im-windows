@@ -251,7 +251,7 @@ void PanelWindow::createControls() {
   statusText_ = createControl(L"STATIC", L"", SS_NOPREFIX, 0, kIdStatus);
   counterText_ = createControl(L"STATIC", L"0/256", SS_NOPREFIX | SS_RIGHT, 0, kIdCounter);
 
-  // 三个编辑框挂同一个子类：按键闸门（输入区）、复制走标点转换、选中自动复制。
+  // 三个编辑框挂同一个子类：按键闸门（输入区）、复制走标点转换。
   for (HWND target : {edit_, resultSource_, resultTrans_}) {
     ::SetWindowSubclass(target, &PanelWindow::editSubclassProc, 1,
                         reinterpret_cast<DWORD_PTR>(this));
@@ -652,10 +652,7 @@ LRESULT PanelWindow::handleMessage(UINT msg, WPARAM wp, LPARAM lp) {
     case WM_COMMAND:
       return onCommand(wp, lp);
     case WM_TIMER:
-      if (wp == kTimerSelection) {
-        ::KillTimer(hwnd_, kTimerSelection);
-        autoCopySelections();
-      } else if (wp == kTimerGeometry) {
+      if (wp == kTimerGeometry) {
         ::KillTimer(hwnd_, kTimerGeometry);
         saveGeometry();
       }
@@ -778,7 +775,6 @@ LRESULT PanelWindow::onCommand(WPARAM wp, LPARAM lp) {
 }
 
 int PanelWindow::onDestroy() {
-  ::KillTimer(hwnd_, kTimerSelection);
   ::KillTimer(hwnd_, kTimerGeometry);
   saveGeometry();
   // 停引擎最多等 2 秒。没等到也不阻塞退出：进程一走管道就断，便携 daemon
